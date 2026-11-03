@@ -823,45 +823,81 @@ def is_similar_to_sent(title: str, sent_stories):
     return None
 
 
-def dedup_batch(items):
-    """Collapse near-duplicate items within a single fetch round so we don't
-    queue 5 versions of the same story for the next 5 cycles. Keeps the first
-    occurrence (which is already sorted to be the highest-priority one)."""
+def cluster_items(items):
+    """Group similar news items into story clusters.
+
+    Each cluster contains one primary item (used for summary generation) and
+    a list of sources. Sources are ordered by publish time, earliest first.
+    The primary item is the first item that formed the cluster; because the
+    input list is pre-sorted by brand/priority/category/date, the primary is
+    the highest-priority representative.
+
+    Returns a list of dicts:
+    {
+      "primary": <item>,
+      "all_items": [<item>, ...],
+      "sources": [{"source": "...", "url": "...", "title": "...", "published_at": "..."}, ...]
+    }
+    """
     if not items:
-        return items
-    kept = []
-    sigs = []  # list of (title_key, _sig, _toks) tuples for items we kept
-    dropped = 0
+        return []
+
+    clusters = []
     for it in items:
         title = it.get("title", "") or ""
-        key = _norm_title_key(title)
-        if not key:
-            kept.append(it)
-            continue
         sig = _story_signature(title)
         toks = _significant_tokens(title)
-        check_contain = _tokens_meaningful(toks)
-        is_dup = False
-        for k_seen, sig_seen, toks_seen in sigs:
-            if key == k_seen:
-                is_dup = True
+        key = _norm_title_key(title)
+
+        matched = None
+        for cluster in clusters:
+            rep = cluster["primary"]
+            rep_title = rep.get("title", "") or ""
+            rep_sig = _story_signature(rep_title)
+            rep_toks = _significant_tokens(rep_title)
+            rep_key = _norm_title_key(rep_title)
+
+            # 1) Exact normalized title match
+            if key and key == rep_key:
+                matched = cluster
                 break
-            if check_contain and _tokens_meaningful(toks_seen):
-                if _token_containment(toks, toks_seen) >= SIM_TOKEN_CONTAIN_THRESHOLD:
-                    is_dup = True
+
+            # 2) Token containment (catches rewritten headlines)
+            if _tokens_meaningful(toks) and _tokens_meaningful(rep_toks):
+                if _token_containment(toks, rep_toks) >= SIM_TOKEN_CONTAIN_THRESHOLD:
+                    matched = cluster
                     break
-            if len(key) >= MIN_TITLE_LEN_FOR_SIM and len(k_seen) >= MIN_TITLE_LEN_FOR_SIM:
-                if _jaccard(sig, sig_seen) >= SIM_TITLE_THRESHOLD:
-                    is_dup = True
+
+            # 3) Bigram Jaccard
+            if (len(key) >= MIN_TITLE_LEN_FOR_SIM and
+                    len(rep_key) >= MIN_TITLE_LEN_FOR_SIM):
+                if _jaccard(sig, rep_sig) >= SIM_TITLE_THRESHOLD:
+                    matched = cluster
                     break
-        if is_dup:
-            dropped += 1
-            continue
-        sigs.append((key, sig, toks))
-        kept.append(it)
-    if dropped:
-        print(f"🧹 In-batch similarity dedup removed {dropped} item(s); {len(kept)} remain")
-    return kept
+
+        source_name = _format_source_name(it.get("source", "")) or _extract_source_from_url(it.get("url", ""))
+        source_rec = {
+            "source": source_name,
+            "url": it.get("url", ""),
+            "title": title,
+            "published_at": it.get("published_at", "") or "",
+        }
+
+        if matched:
+            matched["all_items"].append(it)
+            matched["sources"].append(source_rec)
+        else:
+            clusters.append({
+                "primary": it,
+                "all_items": [it],
+                "sources": [source_rec],
+            })
+
+    # Sort sources within each cluster by publish time (earliest first)
+    for cluster in clusters:
+        cluster["sources"].sort(key=lambda s: s.get("published_at") or "1970-01-01T00:00:00")
+
+    return clusters
 
 def has_brand_keywords(title):
     """Check if title contains Xiaomi, REDMI, POCO, or mijia brand keywords (case-insensitive)."""
@@ -3224,35 +3260,48 @@ def run_collector_loop():
             items.sort(key=_k, reverse=True)
             # Collapse near-duplicate items within this fetch round so we don't queue
             # 5 versions of the same story for the next 5 cycles.
-            items = dedup_batch(items)
-            
-            # Count brand-related news
-            brand_news_count = sum(1 for it in items if has_brand_keywords(it.get("title", "")))
+            clusters = cluster_items(items)
+            print(f"🧹 Clustered {len(items)} items into {len(clusters)} story cluster(s)")
+            for cluster in clusters:
+                source_names = [s["source"] for s in cluster["sources"]]
+                if len(source_names) > 1:
+                    print(f"  📦 Cluster has {len(source_names)} sources: {', '.join(source_names)}")
+
+            # Count brand-related news (by cluster primary)
+            brand_news_count = sum(1 for cluster in clusters if has_brand_keywords(cluster["primary"].get("title", "")))
             if brand_news_count > 0:
-                print(f"🏷️  Found {brand_news_count} brand-related news items (Xiaomi/REDMI/POCO/mijia) - prioritized!")
-            
-            # Log category breakdown for verification
+                print(f"🏷️  Found {brand_news_count} brand-related clusters (Xiaomi/REDMI/POCO/mijia) - prioritized!")
+
+            # Log category breakdown for verification (by cluster primary)
             cat_counts = {}
-            for it in items:
-                c = classify(it.get("title", ""), "")
+            for cluster in clusters:
+                c = classify(cluster["primary"].get("title", ""), "")
                 cat_counts[c] = cat_counts.get(c, 0) + 1
-            print(f"=== Category breakdown ({len(items)} items) ===")
+            print(f"=== Category breakdown ({len(clusters)} clusters) ===")
             for c in ["科技", "灾难", "文娱", "经济", "体育", "政治", "综合"]:
                 if c in cat_counts:
                     print(f"  {c}: {cat_counts[c]}")
-            
-            # Log the top 10 most recent news items for verification
-            print(f"=== Top 10 most recent news items ===")
-            for i, item in enumerate(items[:10]):
+
+            # Log the top 10 most recent clusters for verification
+            print(f"=== Top 10 most recent clusters ===")
+            for i, cluster in enumerate(clusters[:10]):
+                item = cluster["primary"]
+                source_names = [s["source"] for s in cluster["sources"]]
+                source_summary = f"+{len(source_names)-1} more" if len(source_names) > 1 else "1 source"
                 brand_marker = " [BRAND]" if has_brand_keywords(item.get("title", "")) else ""
                 cat = classify(item.get("title", ""), "")
-                print(f"{i+1}. {item['title'][:60]}...{brand_marker} [{cat}] (Published: {item.get('published_at', 'No date')})")
-            
-            # Process items and skip already sent news
-            for it in items:
-                # Check if this news has already been sent
-                if is_news_already_sent(it['url'], sent_news_urls):
-                    print(f"⏭️  Skipping already sent news: {it['title'][:50]}...")
+                print(f"{i+1}. {item['title'][:60]}...{brand_marker} [{cat}] ({source_summary}) (Published: {item.get('published_at', 'No date')})")
+
+            # Process clusters and skip already sent news
+            for cluster in clusters:
+                it = cluster["primary"]
+                sources = cluster["sources"]
+                source_urls = {s["url"] for s in sources}
+
+                # Check if any source in this cluster has already been sent
+                already_sent_urls = [s["url"] for s in sources if is_news_already_sent(s["url"], sent_news_urls)]
+                if already_sent_urls:
+                    print(f"⏭️  Skipping cluster with already sent source(s): {it['title'][:50]}...")
                     continue
 
                 # Cross-source story-level dedup: skip if a similar story was
@@ -3272,10 +3321,10 @@ def run_collector_loop():
                 is_astro_awani = "astroawani" in source_name_raw.lower() or "astro awani" in source_name_raw.lower()
                 if is_astro_awani and classify(it.get("title", ""), "") == "政治":
                     print(f"⏭️  Skipping Astro Awani politics article: {it['title'][:50]}...")
-                    sent_news_urls.add(it['url'])  # Mark as processed so it doesn't retry
+                    sent_news_urls.update(source_urls)  # Mark all cluster sources as processed so they don't retry
                     continue
                 if has_brand_keywords(it.get("title", "")):
-                    print(f"🏷️  Processing brand-related news (priority): {it['title'][:60]}...")
+                    print(f"🏷️  Processing brand-related cluster (priority): {it['title'][:60]}...")
 
                 # For priority sources, also generate Chinese summary via AI (MiMo/Gemini)
                 ai_provider_used = None  # Track which AI provider was used
@@ -3504,34 +3553,35 @@ def run_collector_loop():
                 
                 # No extra required keyword; use the generated title as-is
                 
-                # Add publication time to content
-                source_name = _extract_source_from_url(it['url'])
+                # Add publication time and source(s) to content
                 pub_time = it.get("published_at", "")
+                time_str = ""
                 if pub_time:
                     try:
-                        from datetime import datetime
+                        from datetime import datetime, timezone, timedelta
                         pub_dt = dateparser.parse(pub_time)
                         if pub_dt:
-                            # Convert to Malaysia timezone (UTC+8)
-                            from datetime import timezone, timedelta
                             malaysia_tz = timezone(timedelta(hours=8))
                             if pub_dt.tzinfo is None:
                                 pub_dt = pub_dt.replace(tzinfo=timezone.utc)
                             malaysia_time = pub_dt.astimezone(malaysia_tz)
                             time_str = malaysia_time.strftime("%Y-%m-%d %H:%M (MYT)")
-                            # If source is still Google News, try to extract from original link
-                            if 'news.google.com' in source_name.lower() or 'google' in source_name.lower():
-                                original_source = _extract_source_from_url(it.get('url'))  # Use available URL
-                                if original_source and original_source != source_name:
-                                    source_name = original_source
-                                    print(f"  🔄 Using original source: {source_name}")
-                            content = f"{summary}\n\n⏰ {time_str}\n\n来源：[{source_name}]({it['url']})"
-                        else:
-                            content = f"{summary}\n\n来源：[{source_name}]({it['url']})"
-                    except:
-                        content = f"{summary}\n\n来源：[{source_name}]({it['url']})"
+                    except Exception as e:
+                        print(f"  ⚠️  Failed to format publish time: {e}")
+
+                # Build single-line source list (earliest published source first)
+                if len(sources) == 1:
+                    source_block = f"来源：[{sources[0]['source']}]({sources[0]['url']})"
                 else:
-                    content = f"{summary}\n\n来源：[{source_name}]({it['url']})"
+                    source_links = "，".join(
+                        f"[{s['source']}]({s['url']})" for s in sources
+                    )
+                    source_block = f"来源：{source_links}"
+
+                if time_str:
+                    content = f"{summary}\n\n⏰ {time_str}\n\n{source_block}"
+                else:
+                    content = f"{summary}\n\n{source_block}"
                 
                 # Prepare AI attribution if MiMo or Gemini was used (separate from content)
                 attribution = None
@@ -3586,60 +3636,52 @@ def run_collector_loop():
 
                 # Only mark as sent and log to Bitable if send was successful
                 if send_successful:
-                    # Log to Bitable if configured
-                    # Convert datetime to Unix timestamp (milliseconds) for Bitable
+                    # Log to Bitable if configured (one row per source)
                     from datetime import datetime, timezone
                     received_at_dt = datetime.utcnow().replace(tzinfo=timezone.utc)
-                    received_at_timestamp = int(received_at_dt.timestamp() * 1000)  # Convert to milliseconds
-                    
-                    # Convert published_at if provided (from ISO string to Unix timestamp)
+                    received_at_timestamp = int(received_at_dt.timestamp() * 1000)
+
                     published_at_timestamp = None
                     published_at_str = it.get("published_at", "")
                     if published_at_str:
                         try:
                             pub_dt = dateparser.parse(published_at_str)
                             if pub_dt:
-                                # Ensure timezone-aware
                                 if pub_dt.tzinfo is None:
                                     pub_dt = pub_dt.replace(tzinfo=timezone.utc)
-                                published_at_timestamp = int(pub_dt.timestamp() * 1000)  # Convert to milliseconds
+                                published_at_timestamp = int(pub_dt.timestamp() * 1000)
                         except Exception as e:
                             print(f"  ⚠️  Failed to parse published_at for Bitable: {e}")
-                    
-                    # Format URL as Link object for Bitable (Link fields require object format)
-                    url_value = it["url"]
-                    if url_value:
-                        # Bitable Link field expects: {"link": "url", "text": "text"}
-                        url_link_obj = {
-                            "link": url_value,
-                            "text": url_value  # Use URL as text, or could use title
+
+                    primary_url = it.get("url", "")
+
+                    for s in sources:
+                        is_duplicate_flag = "False" if s["url"] == primary_url else "True"
+                        url_link_obj = {"link": s["url"], "text": s["url"]} if s["url"] else None
+
+                        bitable_fields = {
+                            "title": title,
+                            "url": url_link_obj,
+                            "media": s["source"],
+                            "brand": brand_label,
+                            "category": category,
+                            "published_at": published_at_timestamp if published_at_timestamp else None,
+                            "received_at": received_at_timestamp,
+                            "source_feed": s["source"],
+                            "hash": _key(s["url"], s["title"]),
+                            "is_duplicate": is_duplicate_flag,
+                            "summary": summary
                         }
-                    else:
-                        url_link_obj = None
-                    
-                    bitable_fields = {
-                        "title": title,
-                        "url": url_link_obj,  # Link field must be object, not string
-                        "media": source_name,
-                        "brand": brand_label,
-                        # Use the same Chinese category as in the title (科技/经济/灾难/政治/综合等)
-                        # so Feishu card and Bitable stay in sync. Make sure the Bitable field
-                        # allows these options (single-select) or is a text field.
-                        "category": category,
-                        "published_at": published_at_timestamp if published_at_timestamp else None,
-                        "received_at": received_at_timestamp,
-                        "source_feed": it.get("source", ""),
-                        "hash": _key(it["url"], it["title"]),
-                        "is_duplicate": "False",  # Text field expects string, not boolean
-                        "summary": summary
-                    }
-                    maybe_log_to_bitable(bitable_fields)
-                    
-                    # Mark this URL as sent (both in-memory and persistent)
-                    SENT_URLS.add(it['url'])
-                    sent_news_urls.add(it['url'])
-                    # Record this story for cross-source similarity dedup. We do
-                    # this after a successful send so that failed pushes can be
+                        maybe_log_to_bitable(bitable_fields)
+
+                    # Mark all cluster URLs as sent (both in-memory and persistent)
+                    for s in sources:
+                        SENT_URLS.add(s["url"])
+                        sent_news_urls.add(s["url"])
+                    print(f"  ✅ Marked {len(sources)} source(s) as sent for this cluster")
+
+                    # Record the primary story for cross-source similarity dedup.
+                    # We do this after a successful send so that failed pushes can be
                     # retried with a different source on the next cycle.
                     try:
                         append_sent_story(it.get('url', ''), it.get('title', ''), it.get('source', ''))
@@ -3654,14 +3696,14 @@ def run_collector_loop():
                         })
                     except Exception as e:
                         print(f"  ⚠️  Failed to record sent story for similarity dedup: {e}")
-                    print(f"✅ Sent news: {it['title'][:50]}...")
+                    print(f"✅ Sent cluster: {it['title'][:50]}...")
                     sent += 1
                 else:
-                    print(f"⚠️  News NOT marked as sent due to send failure - will retry next cycle")
+                    print(f"⚠️  Cluster NOT marked as sent due to send failure - will retry next cycle")
                     print(f"🛑 Breaking cycle to prevent infinite AI token usage on failed sends.")
                     break
                 if sent >= MAX_PER_CYCLE:
-                    print(f"Reached MAX_PER_CYCLE={MAX_PER_CYCLE}, stop sending this round.")
+                    print(f"Reached MAX_PUSH_PER_CYCLE={MAX_PER_CYCLE}, stop sending this round.")
                     break
                 time.sleep(SEND_INTERVAL_SEC)
             

@@ -47,7 +47,9 @@ Per cycle (`collect_once()` + loop body):
    - URL-level: `sent_news.txt` (persisted, path via `SENT_NEWS_PATH`).
    - Story-level: Jaccard title similarity against stories pushed within
      `DEDUP_WINDOW_HOURS` (default 48 h), threshold `SIM_TITLE_THRESHOLD` (default 0.60).
-   - Batch-level: `dedup_batch()` within the cycle.
+   - Cluster-level: `cluster_items()` groups the same story from multiple
+     sources into one cluster. One Feishu card is sent per cluster, listing
+     all source links on one line.
 4. **Enrich**: fetch article HTML (`read_article_content`), extract cover image,
    detect brand (`detect_brand` → `brand_category`), extract numeric facts for
    consistency checking.

@@ -53,6 +53,8 @@ def _rec(title, url="https://example.com/x", source="Test"):
 
 # --- 1. Historical duplicate pairs must now match ---------------------------
 
+# Extend window so fixture records always load regardless of current date
+ad.DEDUP_WINDOW_HOURS = 999999
 sent = ad.load_sent_stories()
 check("fixture loads with _toks precomputed (48h window applied)", len(sent) > 40 and all("_toks" in r for r in sent),
       f"{len(sent)} records in window")
@@ -107,16 +109,38 @@ t2 = _rec("【科技】Redmi 15曝光")
 m = ad.is_similar_to_sent(t2["title"], [t1])
 check("Short token sets do not trigger containment", m is None)
 
-# --- 3. In-batch dedup --------------------------------------------------------
+# --- 3. In-batch clustering ---------------------------------------------------
 
 batch = [
-    {"title": "【科技】ASUS ProArt P14和P16在马来西亚开启预售", "url": "u1"},
-    {"title": "【科技】ASUS ProArt P14和P16笔记本开启预购，搭载NVIDIA RTX Spark N1X售价RM29,999", "url": "u2"},
-    {"title": "【科技】未发布AMD Ryzen 9 5900X3D曝光，配备128MB L3缓存", "url": "u3"},
+    {"title": "【科技】ASUS ProArt P14和P16在马来西亚开启预售", "url": "u1", "published_at": "2026-10-08T10:00:00"},
+    {"title": "【科技】ASUS ProArt P14和P16笔记本开启预购，搭载NVIDIA RTX Spark N1X售价RM29,999", "url": "u2", "published_at": "2026-10-08T09:00:00"},
+    {"title": "【科技】未发布AMD Ryzen 9 5900X3D曝光，配备128MB L3缓存", "url": "u3", "published_at": "2026-10-08T08:00:00"},
 ]
-kept = ad.dedup_batch(batch)
-check("dedup_batch collapses rewritten pair, keeps distinct story",
-      len(kept) == 2 and any("AMD" in k["title"] for k in kept))
+clusters = ad.cluster_items(batch)
+check("cluster_items collapses rewritten pair, keeps distinct story",
+      len(clusters) == 2 and any("AMD" in c["primary"]["title"] for c in clusters))
+
+proart_cluster = next(c for c in clusters if "ProArt" in c["primary"]["title"])
+check("cluster contains both ProArt sources", len(proart_cluster["sources"]) == 2)
+check("cluster sources ordered by publish time (earliest first)",
+      proart_cluster["sources"][0]["url"] == "u2" and proart_cluster["sources"][1]["url"] == "u1")
+
+# Cross-language rewrite clustering
+batch_bm = [
+    {"title": "【科技】ASUS ROG Xbox Ally X20 售价 RM10,999 登陆马来西亚", "url": "u1", "published_at": "2026-10-08T10:00:00"},
+    {"title": "【科技】ASUS ROG 推出限量30套的 ROG XBOX Ally X20 Bundle，售价 RM10,999", "url": "u2", "published_at": "2026-10-08T09:00:00"},
+]
+clusters = ad.cluster_items(batch_bm)
+check("cluster_items merges cross-language rewrites", len(clusters) == 1)
+check("cluster has 2 sources", len(clusters[0]["sources"]) == 2)
+
+# Distinct stories must not cluster
+distinct_batch = [
+    {"title": "【科技】AMD Ryzen 9 5900X3D曝光", "url": "u1", "published_at": "2026-10-08T10:00:00"},
+    {"title": "【科技】ASUS ProArt P14和P16在马来西亚开启预售", "url": "u2", "published_at": "2026-10-08T09:00:00"},
+]
+clusters = ad.cluster_items(distinct_batch)
+check("cluster_items keeps distinct stories separate", len(clusters) == 2)
 
 # --- Summary ------------------------------------------------------------------
 failed = [n for n, ok in results if not ok]
