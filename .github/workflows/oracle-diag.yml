@@ -2,7 +2,7 @@ name: Oracle Diagnostics
 
 # Manual one-off health check for the Oracle production server.
 # Reuses the same SSH secrets as deploy.yml. Read-only: inspects resources and
-# Playwright/Chromium presence, runs nothing destructive.
+# Playwright/Chromium presence; the FB scrape test only renders a public page.
 
 on:
   workflow_dispatch:
@@ -35,3 +35,31 @@ jobs:
              ls ~/
              systemctl list-units --all 2>/dev/null | grep -i -E "adai|news" || true
              ps aux | grep -i -E "adailocal|python" | grep -v grep || true'
+
+      # The bot runs as root (see ps output above), so check root's environment
+      # and do a real scrape test. Script is piped via stdin to avoid nested quotes.
+      - name: Check root env and run FB scrape test
+        run: |
+          mkdir -p ~/.ssh
+
+          echo "${{ secrets.ORACLE_SSH_PRIVATE_KEY }}" | base64 --decode > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+          ssh-keyscan -H "${{ secrets.ORACLE_HOST }}" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/id_ed25519 \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.ORACLE_USER }}@${{ secrets.ORACLE_HOST }}" \
+            sudo -n bash -s <<'REMOTE_EOF'
+          set -x
+          which python; python --version
+          python -c "import playwright; print('playwright pkg: OK')" 2>&1
+          python -m playwright --version 2>&1
+          ls /root/.cache/ms-playwright 2>&1
+          ls /root/ | head -20
+          APP="$HOME/adailocal"
+          ls "$APP" | head -20
+          grep -E "^FB_WATCH" "$APP"/adailocal.env 2>/dev/null || echo "no FB_WATCH vars in env file"
+          ls -la "$APP"/logs/ 2>/dev/null | grep -i fb || echo "no fb state files"
+          cd "$APP" && timeout 180 python -c "import fb_watch; print('FB posts scraped:', len(fb_watch.scrape_posts()))" 2>&1 | tail -5
+          REMOTE_EOF
