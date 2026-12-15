@@ -132,7 +132,7 @@ to `logs/adailocal.log`.
 | `FB_MAX_PUSH_PER_SCAN` | `3` | Max FB post cards pushed per scan. |
 | `SENT_FB_POSTS_PATH` / `FB_LAST_SCAN_PATH` | `logs/sent_fb_posts.txt` / `logs/fb_watch_last.txt` | FB watcher state files. |
 | `MI_WATCH_ENABLED` | `1` | `0` = disable the Xiaomi Discover watch gate. |
-| `MI_SOURCES` | `my:news,my:events,global:news,global:newsroom` | Comma-separated `<region>:<channel>` Discover sources. Channels: `news` (/discover/news), `events` (/discover/playwithmi — MY posts launch/event content here first; mostly promo videos, pushed as raw 🎬 cards without AI). `newsroom` (global press releases). Global `recommended` is intentionally not watched (a re-curation of news+newsroom articles). `MI_REGIONS` is the legacy news-only override. Same story in multiple places pushes once (title-level dedup). |
+| `MI_SOURCES` | `my:news,my:recommended,my:events,global:news,global:newsroom` | Comma-separated `<region>:<channel>` Discover sources. Channels: `news` (/discover/news, unique article content), `events` (/discover/playwithmi — MY launches/events first; videos pushed as raw 🎬 cards), `newsroom` (global press releases). `my:recommended` is watched with a skip-videos filter (it is 100% promo videos today, so it yields nothing unless Xiaomi posts a non-video item). Global `articles`/`recommended` are the same press releases as `newsroom` (identical ids) — newsroom covers them. `MI_REGIONS` is the legacy news-only override. Same story in multiple places pushes once (title-level dedup). |
 | `MI_WATCH_INTERVAL_SEC` | `10800` | Min seconds between Discover scans (3 h default). |
 | `MI_MAX_PUSH_PER_SCAN` | `3` | Max official-article cards pushed per scan. |
 | `MI_SCAN_PAGES` | `2` | Discover listing pages read per scan. |

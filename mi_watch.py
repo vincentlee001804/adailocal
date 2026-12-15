@@ -19,7 +19,7 @@
 #   import mi_watch; mi_watch.scan_and_push()   # from adailocal.py loop
 #
 # Config (env / .env):
-#   MI_SOURCES              default "my:news,my:events,global:news,global:newsroom"
+#   MI_SOURCES              default "my:news,my:recommended,my:events,global:news,global:newsroom"
 #                           (comma-separated <region>:<channel> pairs; overrides MI_REGIONS)
 #   MI_REGIONS              legacy: regions for the "news" channel only
 #   MI_MAX_PUSH_PER_SCAN    default 3   (max cards pushed per scan)
@@ -77,10 +77,19 @@ def _parse_sources():
     if raw_regions:
         # Legacy: regions explicitly configured → news channel only
         return [(r.strip(), "news") for r in raw_regions.split(",") if r.strip()]
-    # global "recommended" is intentionally excluded: it is a curated mix of the
-    # same articles as news + newsroom (identical article ids), so title dedup
-    # would suppress nearly all of it.
-    return [("my", "news"), ("my", "events"), ("global", "news"), ("global", "newsroom")]
+    # global "articles" and "recommended" return the same press-release items as
+    # "newsroom" (identical ids), so newsroom alone covers them; title dedup
+    # collapses any stragglers. global "news" is a DIFFERENT content set
+    # (discover stories, 0 overlap with newsroom) and must stay. my "recommended"
+    # is 100% promo videos; it is listed with a skip-videos filter per config,
+    # which currently yields nothing but catches a future non-video post.
+    return [("my", "news"), ("my", "recommended"), ("my", "events"),
+            ("global", "news"), ("global", "newsroom")]
+
+
+# Sources whose video cards should be skipped entirely (rather than pushed as
+# raw 🎬 cards). Videos have no article text, so a card would be just a title.
+SKIP_VIDEO_SOURCES = {("my", "recommended")}
 
 
 MI_SOURCES = _parse_sources()
@@ -95,6 +104,7 @@ MI_CHANNEL_PATH = {
     "news": "discover/news",
     "events": "discover/playwithmi",
     "newsroom": "discover/newsroom",
+    "recommended": "discover",
 }
 
 DESKTOP_UA = (
@@ -179,6 +189,7 @@ def scrape_articles(region="my", channel="news", pages=MI_SCAN_PAGES):
     """Read one region/channel listing API and return content cards."""
     cards = []
     seen = set()
+    skip_videos = (region, channel) in SKIP_VIDEO_SOURCES
     referer = f"https://www.mi.com/{region}/{MI_CHANNEL_PATH.get(channel, 'discover/' + channel)}"
     for page_num in range(1, pages + 1):
         data = _api_get(
@@ -194,6 +205,8 @@ def scrape_articles(region="my", channel="news", pages=MI_SCAN_PAGES):
                 title = (item.get("title") or "").strip()
                 if not m or not title:
                     continue  # skip microsite links and empty-title slots
+                if skip_videos and "/video/" in (item.get("go_to_url") or ""):
+                    continue  # source configured to skip video cards
                 item_id = m.group(1)
                 if item_id in seen:
                     continue
