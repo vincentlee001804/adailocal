@@ -36,6 +36,5 @@ https://news.samsung.com/my/feed/
 # AI news (Chinese curated aggregator; requires gzip, which requests sends)
 https://aihot.news/feed/full.xml?aihot_actor=0d41851c-26d6-4c9e-9677-d1ffd4f7a183
 
-# China tech media (whole-site feeds, high volume)
+# China tech media (whole-site feed; filtered to Xiaomi-brand items in adailocal.py)
 https://www.ithome.com/rss/
-https://ximitimes.com/feed/

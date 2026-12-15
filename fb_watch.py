@@ -105,7 +105,11 @@ _EXTRACT_JS = r"""
 () => {
   const timeRe = /(分鐘|小時|日前|天|星期|週|剛剛|秒|hours?|hrs?|minutes?|mins?|days?|yesterday|just now|secs?)/i;
   const linkRe = /facebook\.com\/(reel\/\d+|watch\b|[A-Za-z0-9.\-]+\/posts\/|[A-Za-z0-9.\-]+\/videos\/|[A-Za-z0-9.\-]+\/permalink\/)/;
-  const junk = /^(讚好|回應|分享|留言|查看更多回應|查看更多|所有心情|Like|Comment|Share|View more comments|Most relevant)/;
+  const junk = /^(讚好|回應|分享|留言|查看更多回應|查看更多|所有心情|Like|Comment|Share|View more comments|Most relevant|See more)/;
+  // Page boilerplate that leaks into the post container: the verified-badge
+  // disclaimer, video-player duration ("0:00 / 1:00"), and the full CN
+  // timestamp line ("2026年12月15日星期二12:00 ...").
+  const junkLine = /帳戶若擁有驗證徽章|This account has|^\d{1,2}:\d{2}\s*\/\s*\d{1,2}:\d{2}$|^20\d\d年.*(星期|週)/;
 
   const out = [];
   const seen = new Set();
@@ -133,8 +137,9 @@ _EXTRACT_JS = r"""
 
     // Trim trailing UI junk (reactions, comments section)
     let lines = text.split('\n').map(s => s.trim()).filter(Boolean);
-    const cut = lines.findIndex(l => junk.test(l) || /^\d+$/.test(l));
+    const cut = lines.findIndex(l => junk.test(l) || junkLine.test(l) || /^\d+$/.test(l));
     if (cut > 0) lines = lines.slice(0, cut);
+    lines = lines.filter(l => !junkLine.test(l));
     let snippet = lines.slice(1).join(' ');          // skip author-name line
     snippet = snippet.replace(label, ' ').replace(/\s+/g, ' ').trim();
     if (snippet.length > 400) snippet = snippet.slice(0, 400) + '…';
@@ -218,8 +223,8 @@ def _get_webhooks():
 
 def _build_content(post):
     link = f"[查看 Facebook 帖子]({post['url']})"
-    body = post.get("text") or "(無文字內容 / 媒體帖子)"
-    return f"{body}\n\n⏰ 發佈於 {post.get('time_label', '未知時間')}前\n🔗 {link}"
+    body = post.get("text") or "(无文字内容 / 媒体帖子)"
+    return f"{body}\n\n⏰ 发布于 {post.get('time_label', '未知时间')}前\n🔗 {link}"
 
 
 def scan_and_push(webhook_urls=None, secret=None, page_url=FB_PAGE_URL):
@@ -255,7 +260,7 @@ def scan_and_push(webhook_urls=None, secret=None, page_url=FB_PAGE_URL):
             try:
                 # Returns None on success, raises on failure
                 send_card_via_webhook(wh, title, content, secret=secret,
-                                      attribution="Xiaomi Malaysia Facebook 專頁")
+                                      attribution="Xiaomi Malaysia Facebook 专页")
                 ok_any = True
             except Exception as e:
                 print(f"⚠️  FB watch: send failed for webhook: {e}")
