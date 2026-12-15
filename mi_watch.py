@@ -19,7 +19,7 @@
 #   import mi_watch; mi_watch.scan_and_push()   # from adailocal.py loop
 #
 # Config (env / .env):
-#   MI_SOURCES              default "my:news,my:events,global:news,global:newsroom"
+#   MI_SOURCES              default "my:news,global:news,global:newsroom"
 #                           (comma-separated <region>:<channel> pairs; overrides MI_REGIONS)
 #   MI_REGIONS              legacy: regions for the "news" channel only
 #   MI_MAX_PUSH_PER_SCAN    default 3   (max cards pushed per scan)
@@ -77,7 +77,11 @@ def _parse_sources():
     if raw_regions:
         # Legacy: regions explicitly configured → news channel only
         return [(r.strip(), "news") for r in raw_regions.split(",") if r.strip()]
-    return [("my", "news"), ("my", "events"), ("global", "news"), ("global", "newsroom")]
+    # my/events is intentionally excluded: it is mostly short promo videos with
+    # no article text (not worth a card). global "recommended" is also excluded:
+    # it is a curated mix of the same articles as news + newsroom, so title
+    # dedup would suppress nearly all of it.
+    return [("my", "news"), ("global", "news"), ("global", "newsroom")]
 
 
 MI_SOURCES = _parse_sources()
