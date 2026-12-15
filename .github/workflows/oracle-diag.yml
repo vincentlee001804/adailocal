@@ -1,0 +1,37 @@
+name: Oracle Diagnostics
+
+# Manual one-off health check for the Oracle production server.
+# Reuses the same SSH secrets as deploy.yml. Read-only: inspects resources and
+# Playwright/Chromium presence, runs nothing destructive.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check server resources and Playwright install
+        run: |
+          mkdir -p ~/.ssh
+
+          echo "${{ secrets.ORACLE_SSH_PRIVATE_KEY }}" | base64 --decode > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+          ssh-keyscan -H "${{ secrets.ORACLE_HOST }}" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/id_ed25519 \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.ORACLE_USER }}@${{ secrets.ORACLE_HOST }}" \
+            'set -x
+             uname -m
+             free -h
+             df -h / ~ 2>/dev/null
+             python3 --version 2>&1
+             python3 -c "import playwright; print(\"playwright pkg: OK\")" 2>&1
+             python3 -m playwright --version 2>&1
+             ls ~/.cache/ms-playwright 2>&1
+             ls ~/
+             systemctl list-units --all 2>/dev/null | grep -i -E "adai|news" || true
+             ps aux | grep -i -E "adailocal|python" | grep -v grep || true'
