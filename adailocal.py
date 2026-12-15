@@ -3754,11 +3754,11 @@ def run_collector_loop():
             # last-scan timestamp persists in logs/fb_watch_last.txt so restarts
             # don't re-trigger it. Set FB_WATCH_ENABLED=0 to disable.
             try:
-                if os.environ.get("FB_WATCH_ENABLED", "1") == "1":
+                if os.environ.get("FB_WATCH_ENABLED", "1") == "1" and not FB_TIMER_ACTIVE:
                     try:
-                        fb_interval = int(os.environ.get("FB_WATCH_INTERVAL_SEC", "7200"))
+                        fb_interval = int(os.environ.get("FB_WATCH_INTERVAL_SEC", "3600"))
                     except Exception:
-                        fb_interval = 7200
+                        fb_interval = 3600
                     fb_state_path = os.environ.get("FB_LAST_SCAN_PATH", "logs/fb_watch_last.txt")
                     last_scan = 0
                     if os.path.exists(fb_state_path):
@@ -3878,6 +3878,53 @@ def run_collector_loop():
         print(f"⏳ Sleeping {sleep_duration:.1f}s before next cycle (Next run aligned at: {next_run_str})...")
         time.sleep(sleep_duration)
 
+# Set when the dedicated FB timer thread is running; the in-loop FB gate
+# checks this so the scan doesn't run twice in loop mode.
+FB_TIMER_ACTIVE = False
+
+
+def fb_watch_timer_loop():
+    """Dedicated Facebook watch: scan once per hour, aligned to HH:15 MYT,
+    so FB cards land between the RSS cycles (HH:00 / HH:30) instead of right
+    after them. Waits for the next aligned boundary on startup (no burst)."""
+    global FB_TIMER_ACTIVE
+    FB_TIMER_ACTIVE = True
+    try:
+        import fb_watch
+    except Exception as e:
+        print(f"⚠️  FB timer: fb_watch import failed: {e}")
+        return
+    while True:
+        try:
+            interval = int(os.environ.get("FB_WATCH_INTERVAL_SEC", "3600"))
+        except Exception:
+            interval = 3600
+        try:
+            offset_min = int(os.environ.get("FB_WATCH_OFFSET_MIN", "15"))
+        except Exception:
+            offset_min = 15
+        # MYT is UTC+8 (whole hours), so local HH:MM:SS offset maps directly.
+        offset_sec = (8 * 3600 + offset_min * 60) % 3600
+        now = time.time()
+        nxt = (int(now) // 3600) * 3600 + offset_sec
+        if nxt <= now:
+            nxt += 3600
+        print(f"📘 FB timer: next scan at aligned boundary (in ~{(nxt - now) / 60:.0f}min)")
+        time.sleep(max(1, nxt - now))
+        try:
+            if time.time() - fb_watch.get_last_scan_ts() >= interval:
+                print("📘 FB timer: running Facebook page watch (Xiaomi Malaysia)...")
+                fb_watch.scan_and_push()
+            # Stamp the attempt either way so a broken scrape doesn't retry hourly.
+            fb_watch.set_last_scan_ts()
+        except Exception as fb_timer_err:
+            print(f"⚠️  FB timer scan failed: {fb_timer_err}")
+            try:
+                fb_watch.set_last_scan_ts()
+            except Exception:
+                pass
+
+
 def main():
     ONE_SHOT = os.environ.get("ONE_SHOT", "0") == "1"
     if ONE_SHOT:
@@ -3889,6 +3936,13 @@ def main():
         collector_thread = threading.Thread(target=run_collector_loop, daemon=True)
         collector_thread.start()
         print("🤖 Background news collector thread started")
+
+        # Dedicated Facebook watch timer: hourly at HH:15 MYT, independent of
+        # the RSS cycle cadence (HH:00 / HH:30) so the two never compete.
+        if os.environ.get("FB_WATCH_ENABLED", "1") == "1":
+            fb_timer_thread = threading.Thread(target=fb_watch_timer_loop, daemon=True)
+            fb_timer_thread.start()
+            print("📘 Facebook watch timer started (hourly at :15 MYT)")
         
         # Start Flask server for Webhooks & health checks (port 8080/configured PORT)
         port = int(os.environ.get("PORT", 8080))

@@ -78,11 +78,14 @@ Per cycle (`collect_once()` + loop body):
    the cycle breaks on send failure to avoid wasting AI tokens.
 8. **Sleep** until the next `COLLECT_INTERVAL_SEC` boundary (default 600 s), aligned to
    clock boundaries (e.g. XX:00, XX:10).
-9. **Facebook watch gate** (end of each cycle): if `FB_WATCH_ENABLED=1` (default) and the
-   last FB scan is older than `FB_WATCH_INTERVAL_SEC` (default 7200 s / 2 h, persisted in
-   `logs/fb_watch_last.txt`), `fb_watch.scan_and_push()` scrapes the Xiaomi Malaysia
-   Facebook page and pushes new posts. Failures never affect the news loop, and the
-   timestamp is stamped on attempt to avoid hammering Facebook.
+9. **Facebook watch — dedicated timer thread** (loop mode): a separate daemon
+   thread (`fb_watch_timer_loop`) scans the Xiaomi Malaysia Facebook page **once
+   per hour, aligned to HH:15 MYT** (`FB_WATCH_OFFSET_MIN`, default 15), so FB
+   cards land between the RSS cycles (HH:00 / HH:30) instead of right after
+   them. Waits for the next aligned boundary on startup (no burst). The
+   in-cycle FB gate remains for `ONE_SHOT` mode only. Failures never affect the
+   news loop, and the timestamp is stamped on attempt to avoid hammering
+   Facebook. Set `FB_WATCH_ENABLED=0` to disable.
 10. **Xiaomi Discover watch gate** (end of each cycle, after FB): if `MI_WATCH_ENABLED=1`
     (default) and the last scan is older than `MI_WATCH_INTERVAL_SEC` (default 10800 s /
     3 h, persisted in `logs/mi_watch_last.txt`), `mi_watch.scan_and_push()` reads the
@@ -127,7 +130,8 @@ to `logs/adailocal.log`.
 | `DISABLE_LEADER_ELECTION` | `0` | `1` = skip leader lock (local testing). |
 | `DISABLE_RSS_APP` | `0` | `1` = skip rss.app feeds. |
 | `FB_WATCH_ENABLED` | `1` | `0` = disable the Facebook page watch gate. |
-| `FB_WATCH_INTERVAL_SEC` | `7200` | Min seconds between FB scans (2 h default). |
+| `FB_WATCH_INTERVAL_SEC` | `3600` | Min seconds between FB scans (1 h default; the dedicated timer runs hourly). |
+| `FB_WATCH_OFFSET_MIN` | `15` | Minutes past the hour for the FB scan (MYT); :15 sits between the RSS cycles at :00/:30. |
 | `FB_PAGE_URL` | `https://www.facebook.com/XiaomiMalaysia` | Facebook page to watch. |
 | `FB_MAX_PUSH_PER_SCAN` | `3` | Max FB post cards pushed per scan. |
 | `SENT_FB_POSTS_PATH` / `FB_LAST_SCAN_PATH` | `logs/sent_fb_posts.txt` / `logs/fb_watch_last.txt` | FB watcher state files. |
