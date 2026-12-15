@@ -191,11 +191,52 @@ def _get_webhooks():
 
 def _build_content(card, article):
     link = f"[查看官方文章]({card['url']})"
-    body = article.get("desc") or article.get("text", "")[:200]
-    meta = f"⏰ 發佈於 {article.get('date') or '未知日期'}"
+    body = article.get("desc") or ""
+    text = article.get("text", "")
+    if text:
+        excerpt = text[:250] + ("…" if len(text) > 250 else "")
+        body = f"{body}\n{excerpt}".strip() if body else excerpt
+    if not body:
+        body = "(无描述)"
+    meta = f"⏰ 发布于 {article.get('date') or '未知日期'}"
     if article.get("views"):
         meta += f"　👁 {article['views']}"
     return f"{body}\n\n{meta}\n🔗 {link}"
+
+
+def _ai_title_and_content(card, article):
+    """AI-generated Chinese title + summary via adailocal's MiMo→Gemini chain,
+    so official-article cards look like the news cards. Returns (None, None) when
+    the LLM flags the article to skip; falls back to raw official content when
+    AI is unavailable."""
+    body_text = article.get("text") or article.get("desc") or article.get("title") or ""
+    try:
+        from adailocal import ai_summarize_content, _apply_chinese_name_map, _is_mostly_english
+        cn_title, summary, _provider = ai_summarize_content(
+            article.get("title") or card["title"], body_text[:5000])
+        if (not summary or "skip" in summary.lower()
+                or "skip" in (cn_title or "").lower()):
+            print(f"📙 Mi watch: AI flagged article id={card['id']} as skip")
+            return None, None
+        if _is_mostly_english(summary):
+            # LLM chain degraded to English passthrough (API failure fallback):
+            # treat as failure so we fall back to raw official content below.
+            raise ValueError("AI summary came back English (degraded fallback)")
+        title = _apply_chinese_name_map((cn_title or "").strip()) \
+            or f"【小米官方】{article['title'] or card['title']}"
+        if not title.startswith("【"):
+            title = f"【小米官方】{title}"
+        summary = _apply_chinese_name_map(summary.strip())
+        meta = f"⏰ 发布于 {article.get('date') or '未知日期'}"
+        if article.get("views"):
+            meta += f"　👁 {article['views']}"
+        content = f"{summary}\n\n{meta}\n🔗 [查看官方文章]({card['url']})"
+        return title, content
+    except Exception as e:
+        print(f"⚠️  Mi watch: AI summary failed, falling back to raw content: {e}")
+        raw_title = f"【小米官方】{article['title'] or card['title']}" \
+            if (article['title'] or card['title']) else "【小米官方】Xiaomi Discover 新文章"
+        return raw_title, _build_content(card, article)
 
 
 def scan_and_push(webhook_urls=None, secret=None, page_url=MI_PAGE_URL):
@@ -229,9 +270,11 @@ def scan_and_push(webhook_urls=None, secret=None, page_url=MI_PAGE_URL):
         except Exception as e:
             print(f"⚠️  Mi watch: detail fetch failed for id={card['id']}: {e}")
             continue
-        title = f"【小米官方】{article['title'] or card['title']}" \
-            if (article['title'] or card['title']) else "【小米官方】Xiaomi Discover 新文章"
-        content = _build_content(card, article)
+        title, content = _ai_title_and_content(card, article)
+        if title is None:
+            # LLM flagged this article as skip — mark sent so we don't retry
+            sent_keys.append(_article_key(card["url"]))
+            continue
         ok_any = False
         for wh in webhook_urls:
             try:

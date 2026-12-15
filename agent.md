@@ -25,7 +25,7 @@ Lowyat, Oriental Daily, Astro Awani, Sinar Harian, Malaysiakini, Xiaomi/Mi blogs
 | `.github/workflows/news.yml` | GitHub Actions scheduler — **currently disabled** (`if: ${{ false }}`, workflow_dispatch only). |
 | `scripts/fb_probe.py` | Helper/probe script (dead RSSHub Facebook experiment, superseded by `fb_watch.py`). |
 | `fb_watch.py` | **Facebook page watcher.** Scrapes the Xiaomi Malaysia public FB page with headless Chromium (no login), dedups, pushes new posts to Feishu. Runs standalone (`python fb_watch.py`) or gated inside the collector loop. |
-| `mi_watch.py` | **Xiaomi official Discover watcher.** Reads mi.com's Discover news JSON API (`go.buy.mi.com/my/page/discovery` + `/discovery/land`) with plain HTTP — no browser needed — and pushes new official articles to Feishu. Gated inside the collector loop like fb_watch. |
+| `mi_watch.py` | **Xiaomi official Discover watcher.** Reads mi.com's Discover news JSON API (`go.buy.mi.com/my/page/discovery` + `/discovery/land`) with plain HTTP — no browser needed — and pushes new official articles to Feishu. Titles/summaries go through the same MiMo→Gemini AI pipeline as news cards (raw official content is the fallback when AI degrades). Gated inside the collector loop like fb_watch. |
 | `archive/adaiori.py` | Old/experimental version. Do not modify. |
 | `logs/` | Runtime artifacts: `adailocal.log` (rotating, 5 MB × 5), `sent_news.txt`, `sent_fb_posts.txt`, `fb_watch_last.txt`, `leader.lock`, etc. Gitignored. |
 | `requirements.txt` | `requests, feedparser, beautifulsoup4, python-dateutil, lxml, sumy, google-generativeai, flask, playwright` |
