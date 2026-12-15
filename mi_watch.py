@@ -1,23 +1,25 @@
 # mi_watch.py — Watch Xiaomi's official "Discover" news pages (mi.com) and push
 # new articles to Feishu/Lark via the existing Incoming Webhook.
 #
-# The Discover pages (e.g. /my/discover/news) are JavaScript SPAs with no RSS,
-# but they load from Xiaomi's own JSON API, which is callable with plain HTTP:
+# The Discover pages (e.g. /my/discover/news, /global/discover/news) are
+# JavaScript SPAs with no RSS, but they load from Xiaomi's own JSON API, which
+# is callable with plain HTTP — no browser needed:
 #
-#   List:   https://go.buy.mi.com/my/page/discovery?from=pc&page_num=1&show_type=news
-#   Detail: https://go.buy.mi.com/my/discovery/land?from=pc&id=<article id>
+#   List:   https://go.buy.mi.com/<region>/page/discovery?from=pc&page_num=1&show_type=news
+#   Detail: https://go.buy.mi.com/<region>/discovery/land?from=pc&id=<article id>
 #
-# No browser required — much lighter and more robust than scraping the SPA.
+# Both the Malaysia ("my") and Global ("global") sites are watched by default.
+# The same story often appears in both regions under different article ids, so
+# dedup is done on canonical URL *and* normalized title.
 #
 # Usage:
 #   python mi_watch.py            # standalone one-shot scan
 #   import mi_watch; mi_watch.scan_and_push()   # from adailocal.py loop
 #
 # Config (env / .env):
-#   MI_PAGE_URL             default https://www.mi.com/my/discover/news
-#                           (canonical link base shown on cards)
+#   MI_REGIONS              default "my,global"  (comma-separated)
 #   MI_MAX_PUSH_PER_SCAN    default 3   (max cards pushed per scan)
-#   MI_SCAN_PAGES           default 2   (listing pages to read per scan)
+#   MI_SCAN_PAGES           default 2   (listing pages to read per region)
 #   MI_WATCH_INTERVAL_SEC   default 10800 (3h; used by adailocal.py gate)
 #   MI_WATCH_ENABLED        default 1   (set 0 to disable the gate)
 #   SENT_MI_ARTICLES_PATH   default logs/sent_mi_articles.txt
@@ -55,34 +57,32 @@ def _load_env_file():
         pass
 
 
-MI_PAGE_URL = os.environ.get("MI_PAGE_URL", "https://www.mi.com/my/discover/news").strip()
+MI_REGIONS = [r.strip() for r in os.environ.get("MI_REGIONS", "my,global").split(",") if r.strip()]
 MI_MAX_PUSH = int(os.environ.get("MI_MAX_PUSH_PER_SCAN", "3"))
 MI_SCAN_PAGES = int(os.environ.get("MI_SCAN_PAGES", "2"))
 SENT_MI_ARTICLES_PATH = os.environ.get("SENT_MI_ARTICLES_PATH", "logs/sent_mi_articles.txt")
 MI_LAST_SCAN_PATH = os.environ.get("MI_LAST_SCAN_PATH", "logs/mi_watch_last.txt")
 
-MI_API_LIST = "https://go.buy.mi.com/my/page/discovery"
-MI_API_DETAIL = "https://go.buy.mi.com/my/discovery/land"
-MI_CANONICAL_BASE = "https://www.mi.com/my/discover/article?id="
+MI_API_LIST = "https://go.buy.mi.com/{region}/page/discovery"
+MI_API_DETAIL = "https://go.buy.mi.com/{region}/discovery/land"
+MI_CANONICAL_BASE = "https://www.mi.com/{region}/discover/article?id="
+MI_REFERER = "https://www.mi.com/{region}/discover/news"
 
-REQUEST_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-    ),
-    "Accept": "application/json",
-    "Referer": MI_PAGE_URL,
-}
+DESKTOP_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
 
 MYT = timezone(timedelta(hours=8))  # Malaysia Time
 
-MAX_TRACKED_KEYS = 500  # how many sent-article keys we keep around
+MAX_TRACKED_KEYS = 1000  # how many sent-article keys/title-keys we keep around
 
 # --------------------------------------------------------------------------
 # State persistence
 # --------------------------------------------------------------------------
 
 def load_sent_keys():
+    """State file lines: sha1 of canonical URL, or 't:' + sha1 of normalized title."""
     try:
         with open(SENT_MI_ARTICLES_PATH, "r", encoding="utf-8") as f:
             return [ln.strip() for ln in f if ln.strip()]
@@ -113,12 +113,22 @@ def set_last_scan_ts(ts=None):
 def _article_key(url):
     return hashlib.sha1(url.encode("utf-8", "ignore")).hexdigest()
 
+
+def _title_key(title):
+    norm = " ".join((title or "").lower().split())
+    return "t:" + hashlib.sha1(norm.encode("utf-8", "ignore")).hexdigest()
+
 # --------------------------------------------------------------------------
 # Xiaomi Discover API
 # --------------------------------------------------------------------------
 
-def _api_get(url, params):
-    resp = requests.get(url, params=params, headers=REQUEST_HEADERS, timeout=20)
+def _api_get(url, params, referer):
+    headers = {
+        "User-Agent": DESKTOP_UA,
+        "Accept": "application/json",
+        "Referer": referer,
+    }
+    resp = requests.get(url, params=params, headers=headers, timeout=20)
     resp.raise_for_status()
     payload = resp.json()
     if payload.get("errno") != 0:
@@ -126,12 +136,16 @@ def _api_get(url, params):
     return payload.get("data") or {}
 
 
-def scrape_articles(pages=MI_SCAN_PAGES):
-    """Read the Discover news listing API and return article cards."""
+def scrape_articles(region="my", pages=MI_SCAN_PAGES):
+    """Read one region's Discover news listing API and return article cards."""
     cards = []
     seen = set()
     for page_num in range(1, pages + 1):
-        data = _api_get(MI_API_LIST, {"from": "pc", "page_num": page_num, "show_type": "news"})
+        data = _api_get(
+            MI_API_LIST.format(region=region),
+            {"from": "pc", "page_num": page_num, "show_type": "news"},
+            MI_REFERER.format(region=region),
+        )
         assemblies = data.get("page_data") or []
         count = 0
         for asm in assemblies:
@@ -145,21 +159,26 @@ def scrape_articles(pages=MI_SCAN_PAGES):
                 seen.add(article_id)
                 cards.append({
                     "id": article_id,
-                    "url": MI_CANONICAL_BASE + article_id,
+                    "region": region,
+                    "url": MI_CANONICAL_BASE.format(region=region) + article_id,
                     "title": (item.get("title") or "").strip(),
                     "image": item.get("image_url") or "",
                 })
                 count += 1
-        print(f"📙 Mi Discover page {page_num}: {count} article(s)")
+        print(f"📙 Mi Discover [{region}] page {page_num}: {count} article(s)")
         if count == 0:
             break
-    print(f"📙 Mi Discover: {len(cards)} article(s) total")
+    print(f"📙 Mi Discover [{region}]: {len(cards)} article(s) total")
     return cards
 
 
-def fetch_article(article_id):
+def fetch_article(article_id, region="my"):
     """Fetch one article's detail (title, desc, date, view count, body text)."""
-    data = _api_get(MI_API_DETAIL, {"from": "pc", "id": article_id})
+    data = _api_get(
+        MI_API_DETAIL.format(region=region),
+        {"from": "pc", "id": article_id},
+        MI_REFERER.format(region=region),
+    )
     add_time = data.get("add_time") or ""
     date_str = ""
     try:
@@ -208,7 +227,7 @@ def _ai_title_and_content(card, article):
     """AI-generated Chinese title + summary via adailocal's MiMo→Gemini chain,
     so official-article cards look like the news cards. Returns (None, None) when
     the LLM flags the article to skip; falls back to raw official content when
-    AI is unavailable."""
+    AI is unavailable or degraded."""
     body_text = article.get("text") or article.get("desc") or article.get("title") or ""
     try:
         from adailocal import ai_summarize_content, _apply_chinese_name_map, _is_mostly_english
@@ -239,8 +258,9 @@ def _ai_title_and_content(card, article):
         return raw_title, _build_content(card, article)
 
 
-def scan_and_push(webhook_urls=None, secret=None, page_url=MI_PAGE_URL):
-    """One scan cycle: scrape → dedup → push new articles. Returns count pushed."""
+def scan_and_push(webhook_urls=None, secret=None):
+    """One scan cycle: scrape all regions → dedup (URL + title) → push new
+    articles. Returns count pushed."""
     if webhook_urls is None:
         webhook_urls, secret = _get_webhooks()
     if not webhook_urls:
@@ -249,31 +269,43 @@ def scan_and_push(webhook_urls=None, secret=None, page_url=MI_PAGE_URL):
 
     from adailocal import send_card_via_webhook  # reuse existing sender
 
-    sent_keys = load_sent_keys()
-    sent_set = set(sent_keys)
+    state_lines = load_sent_keys()
+    sent_url_keys = {l for l in state_lines if not l.startswith("t:")}
+    sent_titles = {l for l in state_lines if l.startswith("t:")}
 
-    cards = scrape_articles()
-    if not cards:
-        print("📙 Mi watch: no articles found (API change or block?)")
-        return 0
+    # Collect new cards across all regions; title dedup also applies within the
+    # scan so the same story in two regions only pushes once.
+    new_cards = []
+    for region in MI_REGIONS:
+        try:
+            cards = scrape_articles(region)
+        except Exception as e:
+            print(f"⚠️  Mi watch: [{region}] listing failed: {e}")
+            continue
+        for c in cards:
+            uk, tk = _article_key(c["url"]), _title_key(c["title"])
+            if uk in sent_url_keys or tk in sent_titles:
+                continue
+            sent_titles.add(tk)  # tentatively; persisted only on push/skip
+            new_cards.append(c)
 
-    new_cards = [c for c in cards if _article_key(c["url"]) not in sent_set]
     if not new_cards:
-        print(f"📙 Mi watch: no new articles ({len(cards)} listed, all seen before)")
+        print("📙 Mi watch: no new articles (all regions, all seen before)")
         return 0
 
     print(f"📙 Mi watch: {len(new_cards)} new article(s) to push")
     pushed = 0
     for card in new_cards[:MI_MAX_PUSH]:
         try:
-            article = fetch_article(card["id"])
+            article = fetch_article(card["id"], region=card["region"])
         except Exception as e:
             print(f"⚠️  Mi watch: detail fetch failed for id={card['id']}: {e}")
             continue
+        uk, tk = _article_key(card["url"]), _title_key(card["title"])
         title, content = _ai_title_and_content(card, article)
         if title is None:
             # LLM flagged this article as skip — mark sent so we don't retry
-            sent_keys.append(_article_key(card["url"]))
+            state_lines.extend([uk, tk])
             continue
         ok_any = False
         for wh in webhook_urls:
@@ -285,14 +317,14 @@ def scan_and_push(webhook_urls=None, secret=None, page_url=MI_PAGE_URL):
             except Exception as e:
                 print(f"⚠️  Mi watch: send failed for webhook: {e}")
         if ok_any:
-            sent_keys.append(_article_key(card["url"]))
+            state_lines.extend([uk, tk])
             pushed += 1
             print(f"✅ Mi article pushed: {card['url']}")
         else:
             print(f"⚠️  Mi article NOT marked sent (push failed): {card['url']}")
             break  # don't burn through the backlog on failures
 
-    save_sent_keys(sent_keys)
+    save_sent_keys(state_lines)
     return pushed
 
 
@@ -300,7 +332,7 @@ def scan_and_push(webhook_urls=None, secret=None, page_url=MI_PAGE_URL):
 
 if __name__ == "__main__":
     _load_env_file()
-    print(f"📙 Mi watch standalone scan: {MI_PAGE_URL}")
+    print(f"📙 Mi watch standalone scan: regions={', '.join(MI_REGIONS)}")
     n = scan_and_push()
     set_last_scan_ts()
     print(f"📙 Done. {n} new article(s) pushed.")
