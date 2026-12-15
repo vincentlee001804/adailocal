@@ -172,8 +172,10 @@ fly deploy -c deploy/fly.toml            # legacy, do not use unless asked
   anonymously only the **latest** post has a permalink, so 2 posts inside one scan window
   means the older is skipped. If Facebook hardens the wall, fallback = add the page to
   rss.app and drop the feed into `feeds.txt`. Playwright browsers must be installed
-  (`python -m playwright install chromium`); Fly.io Docker image has no browser, so the
-  watcher is currently local-run only.
+  (`pip install playwright && python -m playwright install chromium` plus the OS
+  libraries via `playwright install-deps chromium`). Not Fly-specific — runs on any
+  host with those installed (production Oracle server included); confirm the deps
+  exist there before assuming the watcher is active.
 - **Feed sync on Fly.io** — because the `/data` volume persists across deploys, the running bot uses `/data/feeds.txt`, not the image's `/app/feeds.txt`. The `sync_image_feeds_to_data()` function runs on startup to merge any new feeds from the image into `/data`, so simply editing `feeds.txt` and redeploying now works without manual SSH intervention.
 - **Category-based send priority** — `classify()` determines the category (科技/灾难/文娱/经济/体育/政治/综合), and the sort key applies category weights in addition to brand/priority/date. This is purely about send-order priority; the category label in the title remains the same.
   filtering, send-failure cycle breaking.
