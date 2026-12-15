@@ -2894,7 +2894,7 @@ def collect_once(already_sent=None):
                 # ITHome is a whole-site CN tech firehose; keep only Xiaomi-brand items
                 if "ithome.com" in feed_url:
                     xiaomi_kw = ("小米", "红米", "Redmi", "REDMI", "POCO", "米家", "Mijia",
-                                 "雷军", "SU7", "YU7", "澎湃", "HyperOS", "Xiaomi")
+                                 "雷军", "SU7", "YU7", "澎湃", "HyperOS", "Xiaomi", "Skynomad")
                     if not any(k in title for k in xiaomi_kw):
                         continue
 
