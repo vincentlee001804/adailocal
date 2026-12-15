@@ -3788,6 +3788,47 @@ def run_collector_loop():
                         print(f"📘 Facebook watch: next scan in ~{next_in // 60}min")
             except Exception as fb_gate_err:
                 print(f"⚠️  Facebook watch gate error: {fb_gate_err}")
+
+            # --- Xiaomi official Discover watch (mi.com), gated by interval ---
+            # Runs at most once every MI_WATCH_INTERVAL_SEC (default 3h); the
+            # last-scan timestamp persists in logs/mi_watch_last.txt so restarts
+            # don't re-trigger it. Set MI_WATCH_ENABLED=0 to disable.
+            try:
+                if os.environ.get("MI_WATCH_ENABLED", "1") == "1":
+                    try:
+                        mi_interval = int(os.environ.get("MI_WATCH_INTERVAL_SEC", "10800"))
+                    except Exception:
+                        mi_interval = 10800
+                    mi_state_path = os.environ.get("MI_LAST_SCAN_PATH", "logs/mi_watch_last.txt")
+                    mi_last = 0
+                    if os.path.exists(mi_state_path):
+                        try:
+                            with open(mi_state_path) as f:
+                                mi_last = int(f.read().strip() or "0")
+                        except Exception:
+                            mi_last = 0
+                    if time.time() - mi_last >= mi_interval:
+                        print("📙 Running Xiaomi Discover watch (mi.com)...")
+                        try:
+                            import mi_watch
+                            mi_pushed = mi_watch.scan_and_push(webhook_urls=webhook_urls, secret=webhook_secret)
+                            print(f"📙 Mi Discover watch done: {mi_pushed} new article(s) pushed")
+                        except Exception as mi_err:
+                            print(f"⚠️  Mi Discover watch failed (news loop unaffected): {mi_err}")
+                        # Stamp the attempt either way so a broken scrape doesn't
+                        # hammer mi.com every cycle.
+                        try:
+                            os.makedirs("logs", exist_ok=True)
+                            with open(mi_state_path, "w") as f:
+                                f.write(str(int(time.time())))
+                        except Exception:
+                            pass
+                    else:
+                        mi_next = int(mi_interval - (time.time() - mi_last))
+                        print(f"📙 Mi Discover watch: next scan in ~{mi_next // 60}min")
+            except Exception as mi_gate_err:
+                print(f"⚠️  Mi Discover watch gate error: {mi_gate_err}")
+                print(f"⚠️  Facebook watch gate error: {fb_gate_err}")
             
         except Exception as e:
             print(f"loop_error: {e}")
