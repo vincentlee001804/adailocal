@@ -20,7 +20,8 @@ Lowyat, Oriental Daily, Astro Awani, Sinar Harian, Malaysiakini, Xiaomi/Mi blogs
 | `feeds.txt` | RSS feed list. Format: `<feed_url> [# priority]`; `#` starts comments. |
 | `.env` | Runtime secrets/config (gitignored). Loaded manually at startup if `python-dotenv` is absent. |
 | `docs/README.md` | Human-facing documentation (quick start, deployment). |
-| `deploy/Dockerfile`, `deploy/fly.toml`, `fly.toml` | Fly.io deployment (region `sin`, Docker, `/data` volume mount). |
+| `deploy/Dockerfile`, `deploy/fly.toml`, `fly.toml` | **Legacy** Fly.io deployment files (region `sin`, Docker, `/data` volume mount). Fly is no longer production — the app exists there but the machine is stopped. |
+| `.github/workflows/deploy.yml` | **Production deployment.** On every push to `main`, SSHes into the Oracle Cloud server and runs `~/deploy-adailocal.sh` (which also triggers a Fly release, but Oracle is the live host). |
 | `.github/workflows/news.yml` | GitHub Actions scheduler — **currently disabled** (`if: ${{ false }}`, workflow_dispatch only). |
 | `scripts/fb_probe.py` | Helper/probe script (dead RSSHub Facebook experiment, superseded by `fb_watch.py`). |
 | `fb_watch.py` | **Facebook page watcher.** Scrapes the Xiaomi Malaysia public FB page with headless Chromium (no login), dedups, pushes new posts to Feishu. Runs standalone (`python fb_watch.py`) or gated inside the collector loop. |
@@ -82,6 +83,11 @@ Per cycle (`collect_once()` + loop body):
    Facebook page and pushes new posts. Failures never affect the news loop, and the
    timestamp is stamped on attempt to avoid hammering Facebook.
 
+**Production host: Oracle Cloud.** The bot was migrated from Fly.io to Oracle.
+Pushing to `main` triggers `.github/workflows/deploy.yml`, which SSHes into the
+Oracle server and runs `~/deploy-adailocal.sh`. Fly.io is legacy — do not deploy
+there unless asked.
+
 **Leader election**: in loop mode, machines coordinate through `leader.lock`
 (`/data/leader.lock` on Fly.io, `logs/leader.lock` locally; 5-minute TTL) so only one
 machine pushes. Set `DISABLE_LEADER_ELECTION=1` for local testing.
@@ -138,8 +144,9 @@ python adailocal.py
 # Settings UI (edit .env + feeds.txt in browser):
 python settings_ui.py                    # http://127.0.0.1:5000
 
-# Fly.io:
-fly deploy -c deploy/fly.toml            # or root fly.toml
+# Deploy: push to main — GitHub Actions deploys to Oracle Cloud automatically.
+# (Fly.io deploy below is legacy; production is Oracle.)
+fly deploy -c deploy/fly.toml            # legacy, do not use unless asked
 ```
 
 ## 6. Conventions & gotchas for agents
