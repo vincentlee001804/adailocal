@@ -2130,7 +2130,6 @@ def mimo_summarize_from_url(title, article_url):
                         lines = lines[:-1]
                     clean_content = "\n".join(lines).strip()
                     
-                import json
                 parsed = json.loads(clean_content)
                 chinese_title = parsed.get("title", "").strip()
                 summary = parsed.get("summary", "").strip()
@@ -2296,7 +2295,6 @@ def mimo_summarize_content(title, article_content):
                         lines = lines[:-1]
                     clean_content = "\n".join(lines).strip()
                     
-                import json
                 parsed = json.loads(clean_content)
                 chinese_title = parsed.get("title", "").strip()
                 summary = parsed.get("summary", "").strip()
@@ -2471,7 +2469,6 @@ def mimo_regenerate_chinese_title_only(reference_title: str, chinese_summary: st
             raw = data["choices"][0]["message"]["content"].strip()
             
             # Try parsing as JSON first
-            import json
             clean_content = raw
             if clean_content.startswith("```"):
                 lines = clean_content.split("\n")
