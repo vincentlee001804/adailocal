@@ -15,6 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+# FB watcher (fb_watch.py) needs a Chromium build + system libraries.
+# ARM64 builds are published by Playwright, so this works on Oracle Ampere A1.
+RUN python -m playwright install chromium && python -m playwright install-deps chromium
+
 # Copy app code
 COPY . .
 
