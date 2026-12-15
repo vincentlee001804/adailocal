@@ -132,7 +132,7 @@ to `logs/adailocal.log`.
 | `FB_MAX_PUSH_PER_SCAN` | `3` | Max FB post cards pushed per scan. |
 | `SENT_FB_POSTS_PATH` / `FB_LAST_SCAN_PATH` | `logs/sent_fb_posts.txt` / `logs/fb_watch_last.txt` | FB watcher state files. |
 | `MI_WATCH_ENABLED` | `1` | `0` = disable the Xiaomi Discover watch gate. |
-| `MI_REGIONS` | `my,global` | Comma-separated mi.com regions to watch (Malaysia + Global). Same story in two regions pushes once (title-level dedup). |
+| `MI_SOURCES` | `my:news,my:events,global:news,global:newsroom` | Comma-separated `<region>:<channel>` Discover sources. Channels: `news` (/discover/news), `events` (/discover/playwithmi, mostly promo videos), `newsroom` (global press releases). `MI_REGIONS` is the legacy news-only override. Same story in multiple places pushes once (title-level dedup). |
 | `MI_WATCH_INTERVAL_SEC` | `10800` | Min seconds between Discover scans (3 h default). |
 | `MI_MAX_PUSH_PER_SCAN` | `3` | Max official-article cards pushed per scan. |
 | `MI_SCAN_PAGES` | `2` | Discover listing pages read per scan. |
