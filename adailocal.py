@@ -1035,6 +1035,10 @@ def _format_source_name(source):
     if "astroawani" in source.lower():
         return "Astro Awani"
 
+    # Google News search feeds title themselves '"<query>" 新闻' — collapse
+    if source.startswith('"') and ('" 新闻' in source or '" News' in source):
+        return "Google News"
+
     # Do not append any suffix; show the original media name only
     return source
 
@@ -2871,6 +2875,17 @@ def collect_once(already_sent=None):
                 title = (e.get("title") or "").strip()
                 if not title: continue
                 desc = e.get("summary") or e.get("description") or ""
+                # Google News RSS: item-level <source> tag holds the real
+                # publisher (e.g. 财联社 / 汽车之家); the channel title is the
+                # raw search query, which is useless as a display name.
+                if "news.google.com" in feed_url:
+                    try:
+                        gs = e.get("source")
+                        gs_name = (gs.get("value") or "").strip() if hasattr(gs, "get") else ""
+                        if gs_name:
+                            source_name = gs_name
+                    except Exception:
+                        pass
 
                 if is_malaysiakini_snapshot(source_name, feed_url, title, desc):
                     print(f"  ⏭️  Skipping Malaysiakini SNAPSHOT: {title[:60]}...")
@@ -3612,8 +3627,15 @@ def run_collector_loop():
                 if len(sources) == 1:
                     source_block = f"来源：[{sources[0]['source']}]({sources[0]['url']})"
                 else:
+                    # Deduplicate by display name (Google News search feeds can
+                    # contribute the same story twice under one feed title)
+                    _seen_src, _uniq_src = set(), []
+                    for _s in sources:
+                        if _s["source"] not in _seen_src:
+                            _seen_src.add(_s["source"])
+                            _uniq_src.append(_s)
                     source_links = "，".join(
-                        f"[{s['source']}]({s['url']})" for s in sources
+                        f"[{_s['source']}]({_s['url']})" for _s in _uniq_src
                     )
                     source_block = f"来源：{source_links}"
 
