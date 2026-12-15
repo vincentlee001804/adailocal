@@ -35,3 +35,8 @@ https://news.samsung.com/my/feed/
 
 # AI news (Chinese curated aggregator; requires gzip, which requests sends)
 https://aihot.news/feed/full.xml?aihot_actor=0d41851c-26d6-4c9e-9677-d1ffd4f7a183
+
+# Xiaomi China coverage (Chinese media via Google News RSS; brand keywords
+# filter out millet-the-grain noise. Note: CN stories may reappear later via
+# MY/English media — cross-language titles don't dedup.)
+https://news.google.com/rss/search?q=%E5%B0%8F%E7%B1%B3+%28%E9%9B%B7%E5%86%9B+OR+%E7%BA%A2%E7%B1%B3+OR+Redmi+OR+SU7+OR+%E6%BE%8E%E6%B9%83+OR+%E5%B0%8F%E7%B1%B3%E6%B1%BD%E8%BD%A6%29+when%3A48h&hl=zh-CN&gl=CN&ceid=CN:zh-Hans
