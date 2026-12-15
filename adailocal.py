@@ -635,6 +635,30 @@ def _norm(u): return (u or "").split("?")[0]
 def _key(link, title): return hashlib.sha1(((_norm(link) or title) or "").encode("utf-8","ignore")).hexdigest()
 def _clean(html): return " ".join(BeautifulSoup(html or "", "lxml").get_text(" ").split())
 
+# Bot-challenge interstitials (PerimeterX/HUMAN "Client Challenge", Cloudflare,
+# etc.) return HTTP 200 HTML that is not article text. Detect them so they are
+# treated as extraction failures instead of being summarized and pushed.
+CHALLENGE_HIGH_CONFIDENCE = [
+    'client challenge', 'press & hold', 'cloudflare ray id',
+    'verify you are human', 'verify that you are human',
+    'checking your browser', 'please enable javascript',
+    'enable javascript to continue', 'just a moment',
+    'attention required', 'unusual traffic',
+]
+CHALLENGE_LOW_CONFIDENCE = [
+    'captcha', 'access denied', 'request blocked', 'are you a robot',
+    'bot detection', 'blocked',
+]
+
+def is_challenge_page_text(text):
+    """True if the text looks like an anti-bot challenge page, not an article."""
+    if not text:
+        return False
+    t = text.lower()
+    if any(p in t for p in CHALLENGE_HIGH_CONFIDENCE):
+        return True
+    return sum(1 for p in CHALLENGE_LOW_CONFIDENCE if p in t) >= 2
+
 # ---------------------------------------------------------------------------
 # Story-level (cross-source) deduplication
 # ---------------------------------------------------------------------------
@@ -1091,6 +1115,15 @@ def _resolve_actual_url(url: str) -> str:
 
 
 def read_article_content(url):
+    """Read article content; treat bot-challenge interstitials as extraction failures."""
+    content = _read_article_content_raw(url)
+    if content and is_challenge_page_text(content):
+        print("  ⛔ Challenge page detected, treating as extraction failure")
+        return ""
+    return content
+
+
+def _read_article_content_raw(url):
     """Read and extract the main content from an article URL"""
     try:
         resolved_url = _resolve_actual_url(url)
@@ -1125,7 +1158,7 @@ def read_article_content(url):
         
         # Debug: Check if page has anti-bot protection or paywall
         page_text = response.text.lower()
-        anti_bot_phrases = ['cloudflare', 'access denied', 'blocked', 'captcha', 'robot', 'bot detection']
+        anti_bot_phrases = ['cloudflare', 'access denied', 'blocked', 'captcha', 'robot', 'bot detection'] + CHALLENGE_HIGH_CONFIDENCE
         paywall_phrases = ['subscribe', 'paywall', 'unlock', 'premium', 'members only', 'sign in to continue']
         
         has_anti_bot = any(phrase in page_text for phrase in anti_bot_phrases)
@@ -1139,6 +1172,9 @@ def read_article_content(url):
             try:
                 response = requests.get(resolved_url, headers=headers, timeout=20, allow_redirects=True)
                 print(f"  📡 Retry response: {response.status_code}, Content length: {len(response.content)}")
+                if is_challenge_page_text(response.text):
+                    print("  ⛔ Challenge page detected after retry, giving up")
+                    return ""
             except Exception as e:
                 print(f"  ❌ Retry failed: {e}")
                 return ""
@@ -3504,6 +3540,12 @@ def run_collector_loop():
                     else:
                         summary = f"根据{it['title']}的报道，这是一条重要的新闻。详细内容请查看原文链接。"
                 
+                # Safety net: never push a summary that describes a bot-challenge page
+                if use_ai and is_challenge_page_text(summary):
+                    print(f"  ⏭️ Skipping challenge-page summary (filtered before push): {it['title'][:60]}")
+                    sent_news_urls.add(it['url'])  # Mark as processed to prevent retrying
+                    continue
+
                 # Content quality check - ensure summary is meaningful
                 if len(summary.strip()) < 10:
                     print(f"  ⚠️  Summary too short, enhancing with more details")
