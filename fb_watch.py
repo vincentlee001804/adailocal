@@ -109,7 +109,7 @@ _EXTRACT_JS = r"""
   // Page boilerplate that leaks into the post container: the verified-badge
   // disclaimer, video-player duration ("0:00 / 1:00"), and the full CN
   // timestamp line ("2026年12月15日星期二12:00 ...").
-  const junkLine = /帳戶若擁有驗證徽章|This account has|^\d{1,2}:\d{2}\s*\/\s*\d{1,2}:\d{2}$|^20\d\d年.*(星期|週)/;
+  const junkLine = /帳戶若擁有驗證徽章|This account has|^\d{1,2}:\d{2}\s*\/\s*\d{1,2}:\d{2}$|^\d{1,2}:\d{2}$|^20\d\d年.*(星期|週)/;
 
   const out = [];
   const seen = new Set();
@@ -126,14 +126,17 @@ _EXTRACT_JS = r"""
     if (seen.has(url)) continue;
     seen.add(url);
 
-    // Walk up to a container that looks like a full post
-    let el = a, text = '';
+    // Walk up to a container that looks like a full post; keep the largest
+    // shorter container as a fallback for media-only posts with no caption.
+    let el = a, text = '', shortText = '';
     for (let i = 0; i < 15 && el; i++) {
       el = el.parentElement;
       if (!el) break;
       const t = (el.innerText || '').trim();
       if (t.length > 120) { text = t; break; }
+      if (t.length > shortText.length) shortText = t;
     }
+    if (!text) text = shortText;
 
     // Trim trailing UI junk (reactions, comments section)
     let lines = text.split('\n').map(s => s.trim()).filter(Boolean);
@@ -223,7 +226,13 @@ def _get_webhooks():
 
 def _build_content(post):
     link = f"[查看 Facebook 帖子]({post['url']})"
-    body = post.get("text") or "(无文字内容 / 媒体帖子)"
+    body = post.get("text")
+    if not body:
+        url = post.get("url", "")
+        if "/reel/" in url or "/videos/" in url:
+            body = "(视频帖子，无文字说明)"
+        else:
+            body = "(图片/媒体帖子，无文字说明)"
     return f"{body}\n\n⏰ 发布于 {post.get('time_label', '未知时间')}前\n🔗 {link}"
 
 
