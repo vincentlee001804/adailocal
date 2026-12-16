@@ -126,25 +126,43 @@ _EXTRACT_JS = r"""
     if (seen.has(url)) continue;
     seen.add(url);
 
-    // Walk up to a container that looks like a full post; keep the largest
-    // shorter container as a fallback for media-only posts with no caption.
-    let el = a, text = '', shortText = '';
-    for (let i = 0; i < 15 && el; i++) {
-      el = el.parentElement;
-      if (!el) break;
-      const t = (el.innerText || '').trim();
-      if (t.length > 120) { text = t; break; }
-      if (t.length > shortText.length) shortText = t;
+    // The caption: Facebook marks the post message element with
+    // data-ad-preview="message". Far more reliable than walking up to a
+    // text-heavy ancestor (which can swallow/truncate the caption).
+    let msgEl = a.closest('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
+    if (!msgEl) {
+      let p = a;
+      for (let i = 0; i < 15 && p; i++) {
+        p = p.parentElement;
+        if (!p) break;
+        msgEl = p.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
+        if (msgEl) break;
+      }
     }
-    if (!text) text = shortText;
+    let snippet = msgEl ? (msgEl.innerText || '').trim() : '';
+    if (snippet) snippet = snippet.replace(/\s*(查看更多|See more|See More)\s*$/, '').trim();
 
-    // Trim trailing UI junk (reactions, comments section)
-    let lines = text.split('\n').map(s => s.trim()).filter(Boolean);
-    const cut = lines.findIndex(l => junk.test(l) || junkLine.test(l) || /^\d+$/.test(l));
-    if (cut > 0) lines = lines.slice(0, cut);
-    lines = lines.filter(l => !junkLine.test(l));
-    let snippet = lines.slice(1).join(' ');          // skip author-name line
-    snippet = snippet.replace(label, ' ').replace(/\s+/g, ' ').trim();
+    // Fallback: walk up to a container that looks like a full post; keep the
+    // largest shorter container for media-only posts with no caption.
+    if (!snippet) {
+      let el = a, text = '', shortText = '';
+      for (let i = 0; i < 15 && el; i++) {
+        el = el.parentElement;
+        if (!el) break;
+        const t = (el.innerText || '').trim();
+        if (t.length > 120) { text = t; break; }
+        if (t.length > shortText.length) shortText = t;
+      }
+      if (!text) text = shortText;
+
+      // Trim trailing UI junk (reactions, comments section)
+      let lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+      const cut = lines.findIndex(l => junk.test(l) || junkLine.test(l) || /^\d+$/.test(l));
+      if (cut > 0) lines = lines.slice(0, cut);
+      lines = lines.filter(l => !junkLine.test(l));
+      snippet = lines.slice(1).join(' ');          // skip author-name line
+      snippet = snippet.replace(label, ' ').replace(/\s+/g, ' ').trim();
+    }
     if (snippet.length > 400) snippet = snippet.slice(0, 400) + '…';
 
     out.push({ url, time_label: label, text: snippet });
