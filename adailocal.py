@@ -635,6 +635,15 @@ def _norm(u): return (u or "").split("?")[0]
 def _key(link, title): return hashlib.sha1(((_norm(link) or title) or "").encode("utf-8","ignore")).hexdigest()
 def _clean(html): return " ".join(BeautifulSoup(html or "", "lxml").get_text(" ").split())
 
+def _china_market_context(item, text):
+    """ITHome news is China-market focused; tell the LLM so the title/summary
+    are framed that way (prices/availability are mainland-China specific)."""
+    src = (item.get("source") or "").lower()
+    if "ithome" in src or "it之家" in src:
+        return ("【背景提示：这是一条主要面向中国市场的新闻，"
+                "价格与发售安排以中国大陆为准，请据此撰写中文标题与摘要。】\n\n" + (text or ""))
+    return text
+
 # Bot-challenge interstitials (PerimeterX/HUMAN "Client Challenge", Cloudflare,
 # etc.) return HTTP 200 HTML that is not article text. Detect them so they are
 # treated as extraction failures instead of being summarized and pushed.
@@ -3426,7 +3435,7 @@ def run_collector_loop():
                         
                         # Use AI (MiMo/Gemini) to summarize the actual article content
                         try:
-                            chinese_title, summary, ai_provider_used = ai_summarize_content(it["title"], article_content)
+                            chinese_title, summary, ai_provider_used = ai_summarize_content(it["title"], _china_market_context(it, article_content))
                             
                             # Validate that we got meaningful content
                             if not chinese_title or chinese_title.strip() in ["【分类】中文标题", "中文标题", ""]:
@@ -3469,7 +3478,7 @@ def run_collector_loop():
                             print(f"  ⚠️  RSS body too short/empty, generating summary from title only")
                         
                         try:
-                            chinese_title, summary, ai_provider_used = ai_summarize_content(it["title"], rss_content)
+                            chinese_title, summary, ai_provider_used = ai_summarize_content(it["title"], _china_market_context(it, rss_content))
                             
                             # Validate that we got meaningful content
                             if not chinese_title or chinese_title.strip() in ["【分类】中文标题", "中文标题", ""]:
@@ -3574,6 +3583,14 @@ def run_collector_loop():
                 print(f"    Title: {it['title']}")
                 print(f"    Summary: {summary[:100]}...")
                 print(f"    Summary length: {len(summary)} characters")
+                # ITHome items are China-market focused — make that visible in the tag
+                _src_low = (it.get("source") or "").lower()
+                if "ithome" in _src_low or "it之家" in _src_low:
+                    for _tag in ("【科技】", "【综合】"):
+                        if it["title"].startswith(_tag):
+                            it["title"] = "【中国小米】" + it["title"][len(_tag):]
+                            break
+
                 # Extract category from LLM title if it contains 【】 tags.
                 # Prefer the LLM's own category (based on full content). Fall back to our
                 # rule-based classifier only when the LLM label is missing or invalid.
